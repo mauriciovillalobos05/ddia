@@ -1,6 +1,6 @@
 # Flask Latency & Timeout Simulator
 
-This project is designed to demonstrate how distributed systems behave when network latency is unpredictable. It includes a **Flask Server** that simulates "flaky" performance and a **Python Client** that implements timeout logic.
+This project is designed to demonstrate how distributed systems behave when network latency is unpredictable (Phase 2). It includes a **Flask Server** (from Phase 1) that simulates "flaky" performance and a **Python Client** that implements timeout logic.
 
 ## The "Silent Failure" Problem
 
