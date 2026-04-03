@@ -1,44 +1,58 @@
-# Distributed Systems: The Danger of Retries & The Thundering Herd
+# Idempotent API Implementation with Request Locking
 
-This project demonstrates a classic distributed systems problem: **The Retry Storm**. While retries are intended to make systems more resilient, they can inadvertently act as a Denial of Service (DoS) attack against an already struggling server if not implemented correctly.
+This project demonstrates a robust pattern for handling **Idempotency** in distributed systems. It ensures that making the same request multiple times has the same effect as making it once, preventing duplicate data entries or "double-writes" during network failures or client retries.
 
-## 1. The Uncertainty of a Timeout
-A timeout is merely a client-side guess. When a client times out, it is impossible to distinguish between three distinct scenarios:
-1. **The request never arrived:** The network dropped the packet.
-2. **The server is still processing:** The operation is underway, but the server is slow.
-3. **The operation finished, but the response failed:** The server successfully wrote the data but crashed (or the network failed) before sending the `200 OK`.
+## 1. The Core Concept: Idempotency
 
-Because of this ambiguity, **retrying can cause the server to execute the same operation multiple times.** In the provided `app.py`, you can see this in action by checking the `/logs/keys/<id>` endpoint, which tracks every write attempt.
+In network communications, a request might reach the server and be processed, but the response might be lost due to a network timeout. The client, not knowing if the server succeeded, will retry. 
 
-## 2. Thundering Herds vs. Backpressure
-It is important to distinguish between these two often-confused concepts:
+Without idempotency, a retry would result in:
+- Duplicate log entries.
+- Incorrect state transitions (e.g., charging a customer twice).
+- "Lost updates" where older data overwrites newer data.
 
-* **Backpressure:** A proactive signal from a server to producers (clients) to slow down because the server is at capacity.
-* **Thundering Herd:** A reactive failure mode where many clients, all failing at the same time, retry simultaneously. This creates a "storm" of traffic that prevents a struggling server from ever recovering.
+## 2. Challenges & Limitations
 
-## 3. The Solution: Exponential Backoff with Jitter
+Implementing idempotency introduces several technical challenges:
 
-To prevent a Thundering Herd, we use **Exponential Backoff with Jitter**.
+### A. The "In-Progress" Race Condition
+If a client sends a request and retries before the first one finishes (due to high latency), the server might start two parallel processes for the same unique intent. 
+* **Risk:** Both threads might check the database, see no record exists, and both insert data simultaneously.
 
-### Why Jitter (Randomness) Matters?
-If 100 clients all time out at exactly $t = 0$ and have a static retry logic of 2 seconds, they will all hit the server again at exactly $t = 2s$. This creates synchronized spikes of traffic that keep the server under water.
+### B. Storage Growth
+To remember that we have already processed a request, we must store the `idempotency_key` and the resulting response.
+* **Risk:** Without a cleanup (TTL) strategy, the `idempotency_store` will grow indefinitely, eventually consuming all available RAM.
 
-**Jitter** introduces randomness to spread these requests out over time. Instead of everyone hitting at $t = 2s$, clients might hit at $t = 1.8s$, $t = 2.1s$, $t = 2.5s$, etc.
+### C. Client Clock Drift vs. Unique Keys
+If the client generates keys based on timestamps, clock drift can cause collisions or incorrect ordering.
+* **Solution:** We use UUIDs (Universally Unique Identifiers) generated per intent, not per retry.
 
-The mathematical pattern follows:
-$$delay = \text{base} \times 2^{\text{attempt}} + \text{random\_jitter}$$
+## 3. The Solution Architecture
 
----
+The implementation uses a **State Machine** approach for each request key, managed by a thread-safe locking mechanism.
 
-## Code Overview
 
-### `app.py` (The Server)
-A simple Flask server with a simulated variable delay.
-* **PUT `/keys/<id>`**: Updates a value but includes a `random.uniform(0.5, 10.0)` sleep timer. This forces the client to hit its 3.0s timeout frequently.
-* **GET `/logs/keys/<id>`**: Returns a history of all writes. This allows you to see how many "duplicate" writes occurred because of client retries.
 
-### `client.py` (The Client)
-A test script that attempts to write to the server.
-* **Timeout:** Set to 3.0s.
-* **Retry Logic:** If a `ReadTimeout` occurs, the client waits and tries again.
-* **Jitter Implementation:** The client uses `time.sleep(2 + random.uniform(0.5, 10.0))` to attempt to de-synchronize from other potential clients.
+### Server-Side Logic
+1.  **Thread Safety (`threading.Lock`):** We use a global lock to ensure the "Check-then-Act" phase is atomic. This prevents two threads from claiming the same key at the same time.
+2.  **Request States:**
+    * `executing`: The server is currently working on this request. If a retry arrives now, we return a `409 Conflict`.
+    * `completed`: The server has already finished. We return the cached response immediately without re-running logic.
+3.  **Atomic Recovery:** If the processing fails (an Exception is raised), we delete the key from the store so the client is allowed to try again from scratch.
+
+### Client-Side Logic
+1.  **Key Persistence:** The `idempotency_key` is generated *outside* the retry loop. This ensures that every retry carries the exact same signature.
+2.  **Exponential Backoff:** When a timeout or a `409 Conflict` occurs, the client waits for a randomized period before retrying to prevent "Thundering Herd" issues on the server.
+
+
+
+## 4. How to Run
+
+### Prerequisites
+- Python 3.x
+- Flask
+- Requests
+
+### Step 1: Start the Server
+```bash
+python server.py
