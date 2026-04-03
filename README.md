@@ -8,11 +8,11 @@ A hands-on progression through the core problems of distributed systems, built f
 
 | Branch | Phase | Goal |
 |---|---|---|
-| `phase/1-single-node` | 1 | Single-node key-value server |
-| `phase/2-client-timeouts` | 2 | Client with timeouts |
-| `phase/3-retries` | 3 | Retries |
-| `phase/4-idempotency` | 4 | Idempotency |
-| `phase/5-multi-node` | 5 | Multi-node system |
+| `simple_server` | 1 | Single-node key-value server |
+| `timeout` | 2 | Client with timeouts |
+| `retries` | 3 | Retries |
+| `idempotency` | 4 | Idempotency |
+| `replication` | 5 | Multi-node system |
 
 ---
 
